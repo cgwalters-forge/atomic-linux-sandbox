@@ -472,6 +472,37 @@ Status: it builds and passes `bootc container lint` (November 2026). CI's
 suites on it (as the desktop variant) on pull requests and by hand; they are
 not required for a merge, and the image is not pushed.
 
+## Runner VM (experimental)
+
+`just build-runner-vm` builds `atomic-linux:runner-vm` from
+`Containerfile.runner-vm`: the server variant (`VARIANT=server just build
+server` first) plus checksum-pinned forgejo-runner, GitHub Actions runner and
+agentic-job releases (`build/runner-vm.sh`). Each CI job gets one VM of it, on
+bare metal, since nested VMs in an installed host failed (#120). The image
+carries no credentials. Its one secret input is a one-time runner config in a
+directory mounted read-only at `/run/virtiofs-mnt-runner-config`, which is
+where `bcvk ephemeral run --ro-bind DIR:runner-config` puts it:
+
+- `forgejo-runner.yml`: a forgejo-runner config for a runner registered with
+  `"ephemeral": true`; `forgejo-runner-job.service` runs
+  `forgejo-runner one-job --wait` with it.
+- `github-jitconfig`: a just-in-time runner config (the API's
+  `encoded_jit_config`); `actions-runner-job.service` runs the runner with it.
+
+Give the VM exactly one of the two. Each unit is skipped without its file, so
+a VM without a config just boots. A job runs as the unprivileged `runner`
+user, without sudo. The runner runs as that user too, so the job can read
+the config: it must be good for one job only, never a reusable registration.
+Whether the job succeeds, fails or runs past `RuntimeMaxSec=6h`, the VM powers
+off. With `bcvk ephemeral` nothing persists: the next job gets a fresh VM.
+
+`just runner-vm-test` ([tests/runner-vm-test.sh](tests/runner-vm-test.sh))
+starts a disposable Forgejo in podman, dispatches a workflow, and boots the
+image with `bcvk ephemeral` on a podman network shared with Forgejo. The VM must
+run the job and power off within `RUNNER_VM_TIMEOUT_SECS` (900). The
+non-gating `image-runner-vm` and `vm-runner-vm` CI jobs run it on pull
+requests. Nothing tests the GitHub Actions path yet.
+
 ## Build and test
 
 ```sh

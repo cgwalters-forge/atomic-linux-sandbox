@@ -1,0 +1,3 @@
+# Packages installed by build/runner-vm.sh: one name per line, # comments.
+# The GitHub Actions runner's .NET runtime needs ICU.
+libicu

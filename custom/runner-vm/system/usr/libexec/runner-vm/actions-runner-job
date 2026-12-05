@@ -1,0 +1,16 @@
+#!/usr/bin/bash
+# Run by actions-runner-job.service as the runner user: copy the GitHub
+# Actions runner to the state directory, since it writes into its own
+# directory, and run the one job its just-in-time config admits. The
+# config goes through the environment rather than argv, which keeps it out
+# of the process list for other users; the job, as the same user, can
+# still read it.
+
+set -euo pipefail
+
+dir="${STATE_DIRECTORY:?}/actions-runner"
+rm -rf "${dir}"
+cp -a /usr/lib/actions-runner "${dir}"
+ACTIONS_RUNNER_INPUT_JITCONFIG=$(<"${CREDENTIALS_DIRECTORY:?}/jitconfig")
+export ACTIONS_RUNNER_INPUT_JITCONFIG
+exec "${dir}/run.sh"

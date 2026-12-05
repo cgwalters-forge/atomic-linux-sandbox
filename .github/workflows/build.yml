@@ -35,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: cgwalters-forge/actions/lint@main
-      - run: shellcheck build/*.sh custom/system/usr/libexec/k3s-* tests/*.sh tests/k3s-ci/*.sh tests/kubevirt/*.sh
+      - run: shellcheck build/*.sh custom/system/usr/libexec/k3s-* custom/runner-vm/system/usr/libexec/runner-vm/* tests/*.sh tests/k3s-ci/*.sh tests/kubevirt/*.sh
 
   # Pull requests build and lint the image (the Containerfile ends with
   # `bootc container lint`) and never push. On main the image is pushed only
@@ -466,6 +466,116 @@ jobs:
           set -euo pipefail
           sudo prlimit --pid "$$" --nofile=524288:524288
           just tpm2-luks-vm-test "${UTAH_TAG}"
+
+  # The one-job runner VM (Containerfile.runner-vm), built on the server
+  # variant. Like image-utah it is never pushed, `ci` does not wait on it,
+  # and it runs only on pull requests and by hand.
+  image-runner-vm:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      image-id: ${{ steps.save.outputs.image-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: projectbluefin/actions/bootc-build/setup-runner@84098794cbdad50481b882d10769899f7986ee97 # untagged commit
+        with:
+          storage-backend: btrfs
+          native-overlay: "true"
+          update-podman: "true"
+          install-tools: '["just"]'
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          sudo -E VARIANT=server "$(command -v just)" build server
+          sudo -E "$(command -v just)" build-runner-vm
+
+      - name: Save the image for the VM test
+        id: save
+        run: |
+          set -euo pipefail
+          local_ref="localhost/${IMAGE_NAME}:runner-vm"
+          echo "image-id=sha256:$(sudo podman image inspect "${local_ref}" --format '{{ .Id }}')" >> "${GITHUB_OUTPUT}"
+          sudo podman save "${local_ref}" | zstd -T0 -3 -q -o "${RUNNER_TEMP}/image.tar.zst"
+          ls -l "${RUNNER_TEMP}/image.tar.zst"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-runner-vm
+          path: ${{ runner.temp }}/image.tar.zst
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  # `just runner-vm-test`: a bcvk ephemeral VM of the runner image runs one
+  # job a disposable Forgejo dispatched and powers off. Its setup steps copy
+  # the vm job's; keep them in sync (see the comments there).
+  vm-runner-vm:
+    needs: image-runner-vm
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      # renovate: datasource=github-releases depName=bootc-dev/bcvk
+      BCVK_VERSION: 0.21.0
+      BCVK_SHA256: 3135cc59b8971193b49be6cbaee12b789391ac6e6ab5ed3edf17082b03f144dd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / "${RUNNER_TEMP}"
+
+      - name: Install the virtualization stack and bcvk
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends just zstd podman qemu-system-x86 qemu-utils virtiofsd \
+            libvirt-daemon-system python3-virt-firmware genisoimage ovmf-generic ovmf-amdsev- swtpm swtpm-tools
+          tarball="${RUNNER_TEMP}/bcvk.tar.gz"
+          curl --fail --silent --show-error --location --retry 5 --output "${tarball}" \
+            "https://github.com/bootc-dev/bcvk/releases/download/v${BCVK_VERSION}/bcvk-x86_64-unknown-linux-gnu.tar.gz"
+          printf '%s  %s\n' "${BCVK_SHA256}" "${tarball}" | sha256sum --check --strict
+          tar -xzf "${tarball}" -C "${RUNNER_TEMP}" bcvk-x86_64-unknown-linux-gnu
+          sudo install -m 0755 "${RUNNER_TEMP}/bcvk-x86_64-unknown-linux-gnu" /usr/local/bin/bcvk
+          test -r /dev/kvm && test -w /dev/kvm
+          bcvk --version
+          podman --version
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-runner-vm
+          path: ${{ runner.temp }}
+
+      - name: Load the image
+        env:
+          IMAGE_ID: ${{ needs.image-runner-vm.outputs.image-id }}
+        run: |
+          set -euo pipefail
+          zstd -dc "${RUNNER_TEMP}/image.tar.zst" | podman load
+          rm -f "${RUNNER_TEMP}/image.tar.zst"
+          loaded="sha256:$(podman image inspect "localhost/${IMAGE_NAME}:runner-vm" --format '{{ .Id }}')"
+          if [[ "${loaded}" != "${IMAGE_ID}" ]]; then
+            echo "::error::Loaded image ${loaded} is not the built image ${IMAGE_ID}"
+            exit 1
+          fi
+          df -h /
+
+      - name: The runner VM runs one Forgejo job and powers off
+        run: just runner-vm-test
 
   # Moves the version tag and `stable` to the digest the VM jobs tested, by
   # retagging it in the registry: nothing is rebuilt or re-uploaded. A
