@@ -1,0 +1,33 @@
+# A one-job CI runner VM, built with `just build-runner-vm` from this
+# repository's server variant; see "Runner VM" in the README. It adds
+# checksum-pinned forgejo-runner, GitHub Actions runner and agentic-job
+# releases, and units that run one job from a read-only config and then
+# power the VM off. It carries no credentials.
+
+# The image to derive from: a local build, never a moving remote tag.
+ARG BASE_IMAGE="localhost/atomic-linux:server"
+
+FROM scratch AS ctx
+COPY build /build
+COPY custom /custom
+
+FROM ${BASE_IMAGE}
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache/libdnf5 \
+    --mount=type=tmpfs,dst=/boot \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/build/runner-vm.sh
+
+ARG IMAGE_NAME="atomic-linux-runner-vm"
+ARG IMAGE_VENDOR="cgwalters-forge"
+ARG IMAGE_REGISTRY="ghcr.io/cgwalters-forge"
+ARG UBLUE_IMAGE_TAG="runner-vm"
+
+RUN /usr/libexec/atomic-linux/write-image-info
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=tmpfs,dst=/tmp \
+    --mount=type=tmpfs,dst=/boot \
+    /ctx/build/clean-stage.sh \
+    && bootc container lint --fatal-warnings

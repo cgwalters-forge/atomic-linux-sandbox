@@ -1,0 +1,25 @@
+[Unit]
+Description=Run one Forgejo Actions job, then power off
+# Skipped, leaving the VM up, without a config on the read-only mount
+# (bcvk's --ro-bind DIR:runner-config). Done or failed, the VM powers off.
+ConditionPathExists=/run/virtiofs-mnt-runner-config/forgejo-runner.yml
+RequiresMountsFor=/run/virtiofs-mnt-runner-config
+Wants=network-online.target
+After=network-online.target
+SuccessAction=poweroff
+FailureAction=poweroff
+
+[Service]
+Type=exec
+User=runner
+StateDirectory=runner-vm
+WorkingDirectory=%S/runner-vm
+# A copy only this unit's user, and so also the job, can read, at
+# %d/runner.yml; hence a one-time (ephemeral) registration.
+LoadCredential=runner.yml:/run/virtiofs-mnt-runner-config/forgejo-runner.yml
+ExecStart=/usr/bin/forgejo-runner one-job --wait -c %d/runner.yml
+# A job, or a wait for one, that never ends must not keep the VM forever.
+RuntimeMaxSec=6h
+
+[Install]
+WantedBy=multi-user.target

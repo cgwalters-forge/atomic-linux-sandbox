@@ -30,7 +30,8 @@ rules come from [cgwalters-forge/agenthome](https://github.com/cgwalters-forge/a
   `vm-k3s`, `vm-lifecycle`) on PRs; on `main`, push as `git-<sha>` and
   promote that digest to `stable` once the VM tests pass. `image-utah` and
   `vm-utah-*` build and boot the Utah variant on PRs, not required by `ci`;
-  neither is `vm-k3s-ci`.
+  nor are `vm-k3s-ci`, `image-runner-vm` and `vm-runner-vm`
+  (`Containerfile.runner-vm`).
 
 ## Build, lint and test
 

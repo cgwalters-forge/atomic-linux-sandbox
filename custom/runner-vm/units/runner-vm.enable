@@ -1,0 +1,4 @@
+# Units enabled by build/runner-vm.sh: one name per line, # comments.
+# Each is skipped unless its config is on the read-only mount.
+forgejo-runner-job.service
+actions-runner-job.service

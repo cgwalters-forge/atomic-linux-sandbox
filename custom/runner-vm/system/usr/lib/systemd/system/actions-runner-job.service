@@ -1,0 +1,22 @@
+[Unit]
+Description=Run one GitHub Actions job, then power off
+# As forgejo-runner-job.service, with a just-in-time runner config
+# (`generate-jitconfig`'s encoded_jit_config) as github-jitconfig.
+ConditionPathExists=/run/virtiofs-mnt-runner-config/github-jitconfig
+RequiresMountsFor=/run/virtiofs-mnt-runner-config
+Wants=network-online.target
+After=network-online.target
+SuccessAction=poweroff
+FailureAction=poweroff
+
+[Service]
+Type=exec
+User=runner
+StateDirectory=runner-vm
+WorkingDirectory=%S/runner-vm
+LoadCredential=jitconfig:/run/virtiofs-mnt-runner-config/github-jitconfig
+ExecStart=/usr/libexec/runner-vm/actions-runner-job
+RuntimeMaxSec=6h
+
+[Install]
+WantedBy=multi-user.target
