@@ -6,6 +6,7 @@ Before=k3s.service
 
 [Service]
 Type=oneshot
-# Off unless K3S_DNS_FORWARD_PER_LINK=1; see /usr/libexec/atomic-linux/k3s-dns-forward.
+# Per-link forwarding is off unless K3S_DNS_FORWARD_PER_LINK=1; static blocks
+# come from coredns-custom.d. See /usr/libexec/atomic-linux/k3s-dns-forward.
 EnvironmentFile=-/etc/default/k3s-preflight
 ExecStart=/usr/bin/python3 -I /usr/libexec/atomic-linux/k3s-dns-forward

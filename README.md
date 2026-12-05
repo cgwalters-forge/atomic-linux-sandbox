@@ -94,6 +94,17 @@ The shared base, in both variants:
   `systemctl start k3s-dns-forward.service` again after the host's network
   or VPN changes, pods keep querying the old servers, which on another
   network may be different hosts.
+  For a fixed server block instead, such as a zone forwarded to a resolver
+  that must work even when the link serving it comes up after k3s, a
+  derived image ships `/usr/share/atomic-linux/k3s/coredns-custom.d/ZONE.server`
+  (lowercase, not starting with `atomic-linux-`); a file of the same name in
+  `/etc/atomic-linux/k3s/coredns-custom.d/` replaces it and an empty one
+  drops it. The service then owns `coredns-custom` whether per-link
+  forwarding is on or off, keeps these blocks when it empties the per-link
+  ones, and leaves out a per-link domain of the same zone, since CoreDNS
+  refuses a zone defined twice. It copies each file verbatim as a key of
+  that name, so treat it as trusted content, and fails on a file that is
+  not one `ZONE {` … `}` block whose inner lines are indented.
 - `k3s-credential@NAME.service`, once enabled (`systemctl enable
   k3s-credential@NAME.service`, which k3s then pulls in), turns the systemd
   credential `/etc/credstore/NAME` (root-owned, mode 0600) into the Secret
@@ -236,6 +247,7 @@ trust bootstrap are validated. Configuration hooks:
 | `/etc/rancher/k3s/config.yaml.d/*.yaml` | k3s settings; use `kubelet-arg+:` to add kubelet reservations without replacing the base list |
 | `/usr/share/<image-name>/k3s/` | Image-owned k3s manifests, linked at each k3s start |
 | `/etc/default/k3s-preflight` | `K3S_PREFLIGHT_REQUIRE_KVM=1` on KubeVirt hosts; `K3S_DNS_FORWARD_PER_LINK=1` to forward pod DNS for per-link domains (owns `coredns-custom`) |
+| `/usr/share/atomic-linux/k3s/coredns-custom.d/*.server` | Static CoreDNS server blocks added to `coredns-custom`; `/etc/atomic-linux/k3s/coredns-custom.d/` overrides by file name |
 | `/etc/systemd/system/runner.slice.d/*.conf` | Runner memory and CPU limits; see [Runner slice](#runner-slice) |
 | `/etc/systemd/system.conf.d/`, `/etc/sysctl.d/` | Links to the watchdog and panic-reboot drop-ins; see [Watchdog](#watchdog) |
 | `/etc/modules-load.d/`, `/etc/modprobe.d/` | Hardware modules and options, e.g. `kvm_intel nested=1` |
