@@ -35,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: cgwalters-forge/actions/lint@main
-      - run: shellcheck build/*.sh custom/system/usr/libexec/k3s-* tests/*.sh tests/k3s-ci/*.sh tests/kubevirt/*.sh
+      - run: shellcheck build/*.sh custom/system/usr/libexec/k3s-* tests/*.sh tests/k3s-ci/*.sh tests/kubevirt/*.sh tests/sealed/*.sh
 
   # Pull requests build and lint the image (the Containerfile ends with
   # `bootc container lint`) and never push. On main the image is pushed only
@@ -252,22 +252,25 @@ jobs:
     timeout-minutes: 75
     permissions:
       contents: read
-    env:
+    env: &extra-vm-env
       # renovate: datasource=github-releases depName=bootc-dev/bcvk
       BCVK_VERSION: 0.21.0
       BCVK_SHA256: 3135cc59b8971193b49be6cbaee12b789391ac6e6ab5ed3edf17082b03f144dd
       LIBVIRT_DEFAULT_URI: qemu:///session
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &extra-vm-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Free disk
+      - &extra-vm-free-disk
+        name: Free disk
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h / "${RUNNER_TEMP}"
 
-      - name: Install the virtualization stack and bcvk
+      - &extra-vm-install
+        name: Install the virtualization stack and bcvk
         run: |
           set -euo pipefail
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -286,12 +289,14 @@ jobs:
           bcvk --version
           podman --version
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - &extra-vm-download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: image
           path: ${{ runner.temp }}
 
-      - name: Load the image
+      - &extra-vm-load
+        name: Load the image
         env:
           IMAGE_ID: ${{ needs.image.outputs.image-id }}
         run: |
@@ -311,6 +316,29 @@ jobs:
           set -euo pipefail
           sudo prlimit --pid "$$" --nofile=524288:524288
           just k3s-ci-vm-test "${DEFAULT_TAG}"
+
+  # Experimental Secure Boot coverage: report failures without gating merges
+  # or promotion until the test has proven stable.
+  vm-sealed:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env: *extra-vm-env
+    steps:
+      - *extra-vm-checkout
+      - *extra-vm-free-disk
+      - *extra-vm-install
+      - *extra-vm-download
+      - *extra-vm-load
+      - name: Enroll disposable Secure Boot keys and boot the sealed image
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends openssl efitools sbsigntool binutils fdisk mtools
+          sudo prlimit --pid "$$" --nofile=524288:524288
+          just sealed-vm-test /usr/share/OVMF/OVMF_CODE_4M.secboot.fd /usr/share/OVMF/OVMF_VARS_4M.fd "${DEFAULT_TAG}"
 
   # The experimental Utah variant (Containerfile.utah), built and booted
   # with the same VM suites as the default image. It is never pushed and
