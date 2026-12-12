@@ -23,9 +23,13 @@ wait_for_node() {
     done
 }
 
+# Waits for the kube-dns Service to have a ready endpoint, which is what
+# kube-proxy routes on. Right after a restart this can still be stale, so pod
+# DNS checks retry too.
 wait_for_coredns() {
     for attempt in $(seq 1 90); do
-        if test "$(k3s kubectl -n kube-system get deployment coredns -o jsonpath='{.status.availableReplicas}' 2>/dev/null)" = 1; then
+        if k3s kubectl -n kube-system get endpointslices -l kubernetes.io/service-name=kube-dns -o json 2>/dev/null |
+            jq -e 'any(.items[].endpoints[]?; .conditions.ready != false)' >/dev/null 2>&1; then
             return 0
         fi
         test "${attempt}" -lt 90 || return 1
@@ -172,8 +176,12 @@ cleanup_probes() {
 trap cleanup_probes EXIT
 cleanup_probes
 
+# Service routing can lag CoreDNS readiness after the restarts above; allow
+# it about 40 s, well inside the pod wait below.
+# shellcheck disable=SC2016 # expanded by the pod's shell
 k3s kubectl run "${network_pod}" --restart=Never --image="${busybox}" -- \
-    sh -ceu 'nslookup kubernetes.default.svc.cluster.local && wget -q --spider https://example.com'
+    sh -cu 'for i in $(seq 1 20); do nslookup "$1" >/dev/null && break; test "$i" -lt 20 || { nslookup "$1"; exit 1; }; sleep 2; done; wget -q --spider https://example.com' \
+    sh kubernetes.default.svc.cluster.local
 wait_for_pod_success "${network_pod}" 90
 k3s kubectl logs "${network_pod}" >/dev/null
 cleanup_pod "${network_pod}"
